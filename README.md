@@ -7,7 +7,7 @@ macOS 上的 App 多开工具。把任意 App 拖进窗口，自动生成带编�
 ## 下载
 
 - [GitHub Releases（下载最新 DMG）](https://github.com/277383761/siyecao-app-duplicator/releases/latest)
-- 当前版本：v1.2.2（macOS 12+，Apple Silicon）
+- 当前版本：v1.2.3（macOS 12+，Apple Silicon）
 
 ## 功能
 
@@ -18,7 +18,7 @@ macOS 上的 App 多开工具。把任意 App 拖进窗口，自动生成带编�
 - **启动台式网格**：搜索、运行状态、悬停高亮，空间全部用于展示已多开的 App
 - **两类多开方式**
   - 普通 App（如微信）：生成真正独立的副本，修改 Bundle ID 并重新签名，拥有独立 Dock 图标
-  - 腾讯系 Electron App（QQ、CodeBuddy CN 等）：生成兼容启动器，用独立 `--user-data-dir` 启动第二个实例，避免改签名后被自身校验终止
+  - Electron App（QQ、CodeBuddy CN、Trae CN 等）：生成兼容启动器，用独立 `--user-data-dir` 启动第二个实例，避免改签名后被自身校验终止
 
 ## 系统要求
 
@@ -63,7 +63,7 @@ build.sh                    编译脚本
 ## 已知限制
 
 - 通过 App Store 安装且带收据校验的 App 可能无法多开，建议使用官网版本。
-- QQ / CodeBuddy 等腾讯系应用会校验签名，副本采用启动器方式：依赖原 App，不能移动或删除原 App；第二个账号的窗口在 Dock 中仍显示原 App 图标（由签名归属决定）。
+- Electron 应用（QQ、CodeBuddy、Trae CN 等）会校验签名，副本采用启动器方式：依赖原 App，不能移动或删除原 App；第二个账号的窗口在 Dock 中仍显示原 App 图标（由签名归属决定）。
 - CodeBuddy CN 的登录凭据存放在系统钥匙串（`CodeBuddy CN Safe Storage`），不会随 `--user-data-dir` 隔离。请**先启动原版，再启动副本**分别登录，否则可能串号；需要彻底隔离时，请使用独立 macOS 用户或虚拟机。
 - 应用若带强防篡改校验，副本可能无法启动。
 

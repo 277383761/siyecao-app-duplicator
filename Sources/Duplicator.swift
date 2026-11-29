@@ -73,9 +73,9 @@ final class AppDuplicator {
             try fm.removeItem(at: destination)
         }
 
-        // 腾讯系 Electron 应用（QQ、CodeBuddy 等）启动时会校验签名 Team ID，
-        // 改动签名后会被自身终止。改为生成启动器：不改原 App，用独立 user-data-dir 启动新实例。
-        if requiresLauncher(identifier: originalIdentifier, appURL: source) {
+        // Electron 应用（QQ、CodeBuddy、Trae CN 等）改动签名后普遍会被自身校验终止。
+        // 统一生成启动器：不改原 App，用独立 user-data-dir 启动新实例。
+        if requiresLauncher(appURL: source) {
             return try makeLauncherCopy(
                 source: source,
                 sourceInfo: plist,
@@ -112,16 +112,10 @@ final class AppDuplicator {
         return DuplicateResult(appName: newName, url: destination, bundleIdentifier: newIdentifier)
     }
 
-    // MARK: - 启动器模式（自校验的腾讯 Electron 应用）
+    // MARK: - 启动器模式（自校验的 Electron 应用）
 
-    /// 腾讯系 Electron 应用的 Team ID，改动签名后会触发自身校验并崩溃
-    private static let tencentTeamIdentifier = "FN2V63AD2J"
-
-    private func requiresLauncher(identifier: String, appURL: URL) -> Bool {
-        if identifier == "com.tencent.qq" || identifier.hasPrefix("com.tencent.qq.") {
-            return true
-        }
-        return isElectronApp(appURL) && teamIdentifier(of: appURL) == Self.tencentTeamIdentifier
+    private func requiresLauncher(appURL: URL) -> Bool {
+        isElectronApp(appURL)
     }
 
     private func isElectronApp(_ appURL: URL) -> Bool {
@@ -132,17 +126,6 @@ final class AppDuplicator {
             "CodeBuddy CN Helper.app"
         ]
         return markers.contains { fm.fileExists(atPath: frameworks.appendingPathComponent($0).path) }
-    }
-
-    private func teamIdentifier(of appURL: URL) -> String? {
-        guard let output = try? run("/usr/bin/codesign", ["-dv", "--verbose=2", appURL.path]) else {
-            return nil
-        }
-        for line in output.split(separator: "\n") where line.hasPrefix("TeamIdentifier=") {
-            let value = line.replacingOccurrences(of: "TeamIdentifier=", with: "")
-            return value.isEmpty || value == "not set" ? nil : value
-        }
-        return nil
     }
 
     private func isSandboxed(_ appURL: URL) -> Bool {
