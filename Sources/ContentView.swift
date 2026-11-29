@@ -12,6 +12,24 @@ struct CloneItem: Identifiable {
     let bundleIdentifier: String
     let isLauncher: Bool
     let userDataDir: String?
+    let targetBundleID: String?
+    let targetPath: String?
+}
+
+/// 原版 App（只读取信息用于展示，不复制、不移动）
+struct OriginalApp: Identifiable {
+    let id: String
+    let url: URL
+    let bundleIdentifier: String
+    let name: String
+}
+
+/// 同一个原 App 的一组副本，原版固定排在最前
+struct AppGroup: Identifiable {
+    let id: String
+    let baseName: String
+    let original: OriginalApp?
+    let clones: [CloneItem]
 }
 
 /// 界面交互状态（不使用 @State，兼容命令行工具链编译）
@@ -28,6 +46,7 @@ final class DuplicatorViewModel: ObservableObject {
     @Published var isBusy = false
     @Published var statusText = ""
     @Published var clones: [CloneItem] = []
+    @Published var groups: [AppGroup] = []
     @Published var runningIDs: Set<String> = []
     @Published var errorMessage: String?
     @Published var isTargeted = false
@@ -178,7 +197,9 @@ final class DuplicatorViewModel: ObservableObject {
                     indexLabel: indexLabel,
                     bundleIdentifier: identifier,
                     isLauncher: info["SiyecaoTargetBundleID"] != nil,
-                    userDataDir: info["SiyecaoUserDataDir"] as? String
+                    userDataDir: info["SiyecaoUserDataDir"] as? String,
+                    targetBundleID: info["SiyecaoTargetBundleID"] as? String,
+                    targetPath: info["SiyecaoTargetPath"] as? String
                 ))
             }
         }
@@ -186,7 +207,60 @@ final class DuplicatorViewModel: ObservableObject {
         clones = items.sorted {
             $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
+        rebuildGroups()
         refreshRunning()
+    }
+
+    /// 按原 App 分组，原版固定放在每组第一位
+    private func rebuildGroups() {
+        let buckets = Dictionary(grouping: clones) { Self.originalIdentifier(for: $0) }
+
+        groups = buckets.map { pair in
+            let originalID = pair.key
+            let items = pair.value
+            let sorted = items.sorted {
+                (Int($0.indexLabel) ?? 0) < (Int($1.indexLabel) ?? 0)
+            }
+            let fallbackName = sorted.first?.baseName ?? originalID
+            let original = Self.locateOriginalApp(
+                bundleIdentifier: originalID,
+                targetPath: sorted.compactMap(\.targetPath).first
+            )
+            return AppGroup(
+                id: originalID,
+                baseName: original?.name ?? fallbackName,
+                original: original,
+                clones: sorted
+            )
+        }
+        .sorted { $0.baseName.localizedStandardCompare($1.baseName) == .orderedAscending }
+    }
+
+    private static func originalIdentifier(for clone: CloneItem) -> String {
+        if let target = clone.targetBundleID, !target.isEmpty { return target }
+        return clone.bundleIdentifier.replacingOccurrences(
+            of: "\\.syc[0-9]+$",
+            with: "",
+            options: .regularExpression
+        )
+    }
+
+    private static func locateOriginalApp(bundleIdentifier: String, targetPath: String?) -> OriginalApp? {
+        var url: URL?
+        if let targetPath, FileManager.default.fileExists(atPath: targetPath) {
+            url = URL(fileURLWithPath: targetPath)
+        } else if let found = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) {
+            url = found
+        }
+        guard let appURL = url else { return nil }
+
+        let name = AppDuplicator.displayBaseName(for: appURL)
+        return OriginalApp(
+            id: "original:" + appURL.path,
+            url: appURL,
+            bundleIdentifier: bundleIdentifier,
+            name: name
+        )
     }
 
     /// 把旧版本散落在 /Applications、~/Applications 根目录的副本收进统一文件夹
@@ -241,6 +315,14 @@ final class DuplicatorViewModel: ObservableObject {
 
     func open(_ item: CloneItem) {
         NSWorkspace.shared.open(item.url)
+    }
+
+    func openOriginal(_ app: OriginalApp) {
+        NSWorkspace.shared.open(app.url)
+    }
+
+    func revealOriginal(_ app: OriginalApp) {
+        NSWorkspace.shared.activateFileViewerSelecting([app.url])
     }
 
     func reveal(_ item: CloneItem) {
@@ -302,11 +384,22 @@ struct ContentView: View {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0"
     }
 
-    private var visibleClones: [CloneItem] {
-        guard !vm.query.isEmpty else { return vm.clones }
-        return vm.clones.filter {
-            $0.name.localizedCaseInsensitiveContains(vm.query)
-                || $0.baseName.localizedCaseInsensitiveContains(vm.query)
+    private var visibleGroups: [AppGroup] {
+        let query = vm.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return vm.groups }
+        return vm.groups.compactMap { group in
+            let appMatches = group.baseName.localizedCaseInsensitiveContains(query)
+            let matchedClones = group.clones.filter {
+                $0.name.localizedCaseInsensitiveContains(query)
+                    || $0.baseName.localizedCaseInsensitiveContains(query)
+            }
+            guard appMatches || !matchedClones.isEmpty else { return nil }
+            return AppGroup(
+                id: group.id,
+                baseName: group.baseName,
+                original: group.original,
+                clones: appMatches ? group.clones : matchedClones
+            )
         }
     }
 
@@ -419,9 +512,11 @@ struct ContentView: View {
                 Circle()
                     .fill(Color(red: 0.48, green: 0.84, blue: 0.49))
                     .frame(width: 6, height: 6)
-                Text("\(vm.runningIDs.count) 个运行中 · \(vm.clones.count) 个副本")
+                Text("\(vm.runningIDs.count) 个运行中 · \(vm.clones.count) 个副本 · \(vm.groups.count) 个应用")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 6)
@@ -467,7 +562,7 @@ struct ContentView: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
-            TextField("搜索副本", text: $vm.query)
+            TextField("搜索 App 或副本", text: $vm.query)
                 .textFieldStyle(.plain)
                 .font(.system(size: 11.5))
             if !vm.query.isEmpty {
@@ -491,43 +586,173 @@ struct ContentView: View {
 
     @ViewBuilder
     private var content: some View {
-        if vm.clones.isEmpty {
+        if vm.groups.isEmpty {
             emptyState
         } else {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("我的副本")
+                    Text("我的应用")
                         .font(.system(size: 19, weight: .bold))
-                    Text("点图标直接启动，悬停可打开、定位或删除")
+                    Text("每行一个 App，原版固定在行首；单击启动，副本可右键删除")
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                     Spacer()
                 }
                 .padding(.horizontal, 28)
 
-                ScrollView {
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 110, maximum: 130), spacing: 14)],
-                        spacing: 20
-                    ) {
-                        ForEach(visibleClones) { item in
-                            tile(item)
-                        }
-                    }
-                    .padding(.horizontal, 26)
-                    .padding(.bottom, 120)
-                }
-
-                if visibleClones.isEmpty {
-                    Text("没有匹配「\(vm.query)」的副本")
+                if visibleGroups.isEmpty {
+                    Text("没有匹配「\(vm.query)」的应用")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, -60)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 18) {
+                            ForEach(visibleGroups) { group in
+                                groupRow(group)
+                            }
+                        }
+                        .padding(.horizontal, 26)
+                        .padding(.top, 4)
+                        .padding(.bottom, 120)
+                    }
                 }
             }
             .padding(.top, 4)
         }
+    }
+
+    /// 一个原 App 占一行：原版 + 该 App 的所有副本
+    private func groupRow(_ group: AppGroup) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 10) {
+                if let original = group.original {
+                    originalTile(original)
+                } else {
+                    missingOriginalTile()
+                }
+                ForEach(group.clones) { item in
+                    tile(item)
+                }
+            }
+            .padding(.horizontal, 2)
+            .padding(.vertical, 4)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 原版卡片：可启动、可在访达定位，但没有删除入口
+    private func originalTile(_ app: OriginalApp) -> some View {
+        let isHovered = ui.hoveredID == app.id
+        let isRunning = !NSRunningApplication
+            .runningApplications(withBundleIdentifier: app.bundleIdentifier)
+            .isEmpty
+
+        return Button {
+            vm.openOriginal(app)
+        } label: {
+            VStack(spacing: 7) {
+                ZStack(alignment: .topTrailing) {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path))
+                        .resizable()
+                        .frame(width: 74, height: 74)
+                        .shadow(color: .black.opacity(0.35), radius: 10, y: 5)
+
+                    Text("原版")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .frame(minWidth: 28, minHeight: 20)
+                        .background(
+                            Capsule().fill(Color(red: 0.16, green: 0.47, blue: 0.95))
+                        )
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.24), lineWidth: 1))
+                        .offset(x: 10, y: -6)
+
+                    if isRunning {
+                        Circle()
+                            .fill(Color.white.opacity(0.9))
+                            .frame(width: 5, height: 5)
+                            .offset(x: -4, y: 80)
+                    }
+                }
+                .frame(height: 82)
+
+                Text(app.name)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                Text("原始 App")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(width: 112)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(isHovered ? Color.white.opacity(0.07) : Color.clear)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(isHovered ? Color.white.opacity(0.12) : Color.clear, lineWidth: 1)
+        )
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            ui.hoveredID = hovering ? app.id : (ui.hoveredID == app.id ? nil : ui.hoveredID)
+        }
+        .contextMenu {
+            Button("打开") { vm.openOriginal(app) }
+            Button("在访达中显示") { vm.revealOriginal(app) }
+        }
+        .help(app.url.path)
+    }
+
+    /// 原 App 已被删除或移动时的占位，不提供任何删除操作
+    private func missingOriginalTile() -> some View {
+        VStack(spacing: 7) {
+            ZStack(alignment: .topTrailing) {
+                RoundedRectangle(cornerRadius: 17, style: .continuous)
+                    .strokeBorder(
+                        Color.white.opacity(0.18),
+                        style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])
+                    )
+                    .frame(width: 74, height: 74)
+                    .overlay(
+                        Image(systemName: "questionmark")
+                            .font(.system(size: 22, weight: .light))
+                            .foregroundStyle(Color.white.opacity(0.35))
+                    )
+
+                Text("原版")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .padding(.horizontal, 7)
+                    .frame(minWidth: 28, minHeight: 20)
+                    .background(Capsule().fill(Color.white.opacity(0.14)))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
+                    .offset(x: 10, y: -6)
+            }
+            .frame(height: 82)
+
+            Text("原版未找到")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            Text("副本仍可用")
+                .font(.system(size: 9.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .frame(width: 112)
+        .padding(.vertical, 10)
+        .help("原 App 已被删除或移动，副本仍可通过启动器使用")
     }
 
     private func tile(_ item: CloneItem) -> some View {
