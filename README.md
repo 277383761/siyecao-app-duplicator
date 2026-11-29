@@ -4,6 +4,11 @@ macOS 上的 App 多开工具。把任意 App 拖进窗口，自动生成带编�
 
 ![界面截图](docs/screenshot.jpg)
 
+## 下载
+
+- [GitHub Releases（下载最新 DMG）](https://github.com/277383761/siyecao-app-duplicator/releases/latest)
+- 当前版本：v1.2.2（macOS 12+，Apple Silicon）
+
 ## 功能
 
 - **拖拽生成**：把 `.app` 拖到窗口或程序坞图标上，自动生成「原名01 / 原名02…」
@@ -25,6 +30,12 @@ macOS 上的 App 多开工具。把任意 App 拖进窗口，自动生成带编�
 1. 打开「四叶草双开器」
 2. 把任意 App 拖进窗口，或点击底部胶囊选择 App
 3. 生成后，在网格中单击副本图标即可启动
+
+首次打开若提示“无法验证开发者”，右键点 App → 打开；或执行：
+
+```bash
+xattr -dr com.apple.quarantine /Applications/四叶草双开器.app
+```
 
 ## 从源码构建
 
